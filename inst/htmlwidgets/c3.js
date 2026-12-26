@@ -6,41 +6,118 @@ HTMLWidgets.widget({
 
   factory: function(el, width, height) {
 
-    // TODO: define shared variables for this instance
     var chart;
+    var userSize = { width: null, height: null };
+    var lastSize = { width: null, height: null };
+    var resizeObserver = null;
 
-    // needto id when tab / plot becomes visible
-    //$('#' + el.id).on('onblur', function(){
-    //        jQuery(window).trigger('resize');
-    // })
+    // C3 sets inline max-height on the container after every draw, which caps
+    // flex and percentage containers at their initial or hidden-tab height.
+    function clearContainerConstraints() {
+      el.style.maxHeight = '';
+      var svg = el.querySelector('svg');
+      if (svg) {
+        svg.style.display = 'block';
+      }
+    }
+
+    // Subtract computed padding and border from border-box dimensions so
+    // height: auto containers do not collapse or loop and padded boxes do not overflow.
+    function getContentBoxSize() {
+      var rect = el.getBoundingClientRect();
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (!style) {
+        return { width: rect.width, height: rect.height };
+      }
+      var padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      var padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      var borderX = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+      var borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+      return {
+        width: Math.max(0, rect.width - padX - borderX),
+        height: Math.max(0, rect.height - padY - borderY)
+      };
+    }
+
+    function resizeChart() {
+      if (!chart) {
+        return;
+      }
+
+      clearContainerConstraints();
+
+      var size = getContentBoxSize();
+      var w = size.width;
+      var h = size.height;
+
+      // Skip while hidden or collapsed so zero dimensions never lock chart size.
+      if (w <= 0 || h <= 0) {
+        return;
+      }
+
+      var targetWidth = userSize.width !== null ? userSize.width : w;
+      var targetHeight = userSize.height !== null ? userSize.height : h;
+
+      if (targetWidth === lastSize.width && targetHeight === lastSize.height) {
+        return;
+      }
+
+      lastSize = { width: targetWidth, height: targetHeight };
+
+      chart.resize({
+        height: targetHeight,
+        width: targetWidth
+      });
+
+      clearContainerConstraints();
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(function() {
+        resizeChart();
+      });
+      resizeObserver.observe(el);
+    }
 
     return {
 
       renderValue: function(x) {
 
-          el.innerText = x.message;
+          if (x.message !== undefined && x.message !== null) {
+            el.innerText = x.message;
+          }
 
           x.bindto = '#' + el.id;
 
-          // when tab hidden el.get... returns 0
-          var w = el.getBoundingClientRect().width;
-          var h = el.getBoundingClientRect().height;
+          userSize = {
+            width: x.size && x.size.width != null ? x.size.width : null,
+            height: x.size && x.size.height != null ? x.size.height : null
+          };
+          lastSize = { width: null, height: null };
 
-          console.log(h + ' - h - initial size')
-          console.log(w + ' - w - initial size')
-          //x.transition = {
-          //  duration: 1500
-          //}
-          //x.onresize = function() {
-          //  this.selectChart.style('max-height', h + "px");
-          //}
-          // set size if missing
-          if (x.size === null) {
-              x.size = {
-                height: h,
-                width: w
-              }
-          console.log('no size set')
+          el.style.maxHeight = '';
+          var size = getContentBoxSize();
+          var w = size.width;
+          var h = size.height;
+
+          if (w > 0 || h > 0) {
+            if (!x.size) {
+              x.size = {};
+            }
+            if (x.size.width == null && w > 0) {
+              x.size.width = w;
+            }
+            if (x.size.height == null && h > 0) {
+              x.size.height = h;
+            }
+            if (x.size.width != null && x.size.height != null) {
+              lastSize = {
+                width: x.size.width,
+                height: x.size.height
+              };
+            }
+          } else if (x.size && x.size.width == null && x.size.height == null) {
+            delete x.size;
           }
 
           // this works because x.data always exists
@@ -70,10 +147,20 @@ HTMLWidgets.widget({
             x.regions = HTMLWidgets.dataframeToD3(x.regions)
           }
 
+          var origOnRendered = typeof x.onrendered === 'function' ? x.onrendered : null;
+          x.onrendered = function() {
+            clearContainerConstraints();
+            if (origOnRendered) {
+              return origOnRendered.apply(this, arguments);
+            }
+          };
+
           // Define the chart
           chart = c3.generate(
               x
           );
+
+          clearContainerConstraints();
 
           //setTimeout(chart.flush, 300)
 
@@ -87,23 +174,7 @@ HTMLWidgets.widget({
       },
 
       resize: function(width, height) {
-
-        //setTimeout(chart.flush, 600)
-
-        var w = el.getBoundingClientRect().width;
-        var h = el.getBoundingClientRect().height;
-
-        // code to re-render the widget with a new size
-        chart.resize({
-          height: h,
-          width: w
-        })
-
-        // http://stackoverflow.com/questions/26003591/c3-chart-sizing-is-too-big-when-initially-loaded
-        //jQuery('#' + el.id).trigger('resize');
-
-        console.log(h)
-        //console.log(el)
+        resizeChart();
       }
 
     };
